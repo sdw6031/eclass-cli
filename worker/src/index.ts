@@ -89,4 +89,48 @@ app.all("/mcp", async (c) => {
 
 app.get("/", (c) => c.text("eclass MCP. POST /mcp (Authorization: Bearer <token>)\n"));
 
+
+/* CampusTrip's private read-only JSON bridge. No MCP session is needed. */
+app.post("/campustrip", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const token = c.env.MCP_TOKEN;
+  if (!token || token.length < 16) return c.json({error:"BRIDGE_TOKEN_NOT_CONFIGURED"},503);
+  if (c.req.header("Authorization") !== "Bearer " + token) return c.json({error:"UNAUTHORIZED"},401);
+  {
+    // This is a single-account bridge. Never accept credentials from the request.
+    let input: {name?:unknown;arguments?:Record<string,unknown>};
+    try {
+      const raw = await c.req.text();
+      if (raw.length > 2048) return c.json({error:"INVALID_REQUEST"},400);
+      input = JSON.parse(raw);
+    } catch { return c.json({error:"INVALID_REQUEST"},400); }
+    if (!input || typeof input !== "object") return c.json({error:"INVALID_REQUEST"},400);
+    if (input.name === "health") {
+      return c.json({ok:true,bridge:"campustrip-v1",schoolConfigured:!!(c.env.ECLASS_ID && c.env.ECLASS_PASSWORD && c.env.SESSION)});
+    }
+    const allowed = ["timetable","todo","course_ls","notifications","course_notices","course_assignments","course_notice","course_assignment"];
+    if (typeof input.name !== "string" || !allowed.includes(input.name)) return c.json({error:"TOOL_NOT_ALLOWED"},400);
+    if (!c.env.ECLASS_ID || !c.env.ECLASS_PASSWORD || !c.env.SESSION) return c.json({error:"SCHOOL_CONFIGURATION_REQUIRED"},503);
+    const tool = TOOLS.find(t => t.name === input.name);
+    if (!tool) return c.json({error:"TOOL_NOT_FOUND"},400);
+    const a = input.arguments || {};
+    const safe: Args = {};
+    for (const key of Object.keys(a)) {
+      if (key !== "kjkey" && key !== "seq") return c.json({error:"INVALID_ARGUMENT"},400);
+      const value = a[key];
+      if (typeof value !== "string" || !(key === "seq" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,50}$/).test(value)) return c.json({error:"INVALID_ARGUMENT"},400);
+      safe[key] = value;
+    }
+    let argv: string[];
+    try { argv = renderArgv(tool.argv, safe); } catch { return c.json({error:"INVALID_ARGUMENT"},400); }
+    try {
+      const result = await runEclass(c.env, argv);
+      if (!result.ok) return c.json({error:"SCHOOL_READ_FAILED"},502);
+      const data = JSON.parse(result.text);
+      if (data && typeof data === "object" && !Array.isArray(data) && data.error) return c.json({error:"SCHOOL_READ_FAILED"},502);
+      return c.json({ok:true,data});
+    } catch { return c.json({error:"SCHOOL_READ_FAILED"},502); }
+  }
+});
+
 export default app;
