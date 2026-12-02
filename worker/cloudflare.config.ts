@@ -9,14 +9,15 @@ export default defineConfig({
 	worker: {
 		name: "eclass-mcp",
 		workersDev: true,
+		previewUrls: false,
 		compatibilityDate: "2026-09-01",
 		compatibilityFlags: [
 			"nodejs_compat",
 		],
 		entrypoint: "src/index.ts",
 		env: {
-			// Provision a namespace in the deploying account, not the upstream account.
-			SESSION: bindings.kv({}),
+			// Preserve the existing namespace in the deploying account.
+			SESSION: bindings.kv({ id: "7177c552edda4b0b96cad82a3c0d3c76" }),
 		},
 	},
 });
